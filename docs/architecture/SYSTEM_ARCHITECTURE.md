@@ -3,7 +3,7 @@
 > **Document Status:** Phase 0 — System Architecture  
 > **Source of Truth:** [PRODUCT_SPEC.md](../product/PRODUCT_SPEC.md)  
 > **Scope:** System structure, runtime boundaries, component ownership, logical agent orchestration, external data & AI/media provider integrations, multi-tenancy, asynchronous processing, reliability, security, observability, deployment evolution, and architectural trade-offs.  
-> **Scope Boundaries:** Specific libraries/frameworks belong in `TECH_STACK.md`; relational/vector table schemas belong in `DATABASE_DESIGN.md`; REST/RPC contracts belong in `API_SPEC.md`; detailed event schemas belong in `EVENT_CATALOG.md`.
+> **Scope Boundaries:** Specific libraries/frameworks belong in `TECH_STACK.md`; relational/vector table schemas belong in `DATABASE_DESIGN.md`; REST/RPC contracts belong in `API_CONTRACTS.md`; detailed event schemas belong in `EVENT_CATALOG.md`.
 
 ---
 
@@ -14,7 +14,7 @@ VYUHRA is structured as a **modular, dual-runtime platform** that separates dete
 ### Major Runtime Components
 
 1. **Web Application (React SPA):** The user-facing interface for brand onboarding, intelligence feeds, competitor views, campaign strategy review, creative text/media editing and approval, paid advertising diagnostics, influencer discovery, and conversational control.
-2. **Core Backend (Java Modular Monolith):** The authoritative system of record for organizations, brands, users, RBAC, Brand Memory metadata, campaign entities, human approval workflows, task lifecycle, billing/cost accounting, and external platform token management.
+2. **Core Backend (Java Modular Monolith):** The authoritative system of record for organizations, brands, users, RBAC, Brand Memory metadata, campaign entities, human approval workflows, task lifecycle, authoritative tenant/task cost accounting and usage budgets, and external platform token management.
 3. **AI Runtime (Python Separately Deployable Service & Workers):** Executes AI workflows, logical agent orchestration, LLM/embedding invocations, media generation coordination, brand relevance scoring, and post-campaign learning synthesis.
 4. **Primary Data Store (PostgreSQL + pgvector):** Single authoritative transactional database for business entities, task state, outbox/job tables, provenance metadata, and (via `pgvector`) justified semantic embeddings for Brand Memory and cross-platform topic clustering.
 5. **Ephemeral Coordination & Cache (Redis):** Used strictly for short-lived caching (e.g., session/rate-limit counters, hot read caches) and transient coordination—never as a primary source of truth.
@@ -39,7 +39,7 @@ flowchart TB
         Postgres["PostgreSQL + pgvector (System of Record & Outbox)"]
         Redis["Redis (Cache & Rate-Limit Counters)"]
         MediaStore["Object / Media Storage (Generated Images & Videos)"]
-        Obs["Observability Stack (Logs, Metrics, Traces, Cost Ledger)"]
+        Obs["Observability Stack (Logs, Metrics, Traces, Cost Telemetry)"]
     end
 
     User -->|"HTTPS"| WebApp
@@ -87,12 +87,12 @@ flowchart TB
 | Component | Owns | Must NOT Own |
 | :--- | :--- | :--- |
 | **Web Application (React)** | UI rendering, client-side state, conversational interface, creative preview/editing UX, approval UI controls, surfacing provenance & limitations. | Business authorization enforcement, direct DB/AI provider access, secret storage, external API polling. |
-| **Core Backend (Java)** | Organizations, brands, users, RBAC, Brand Memory authoritative records, campaigns, creative approval states, task lifecycle, schedules, temporary watch definitions, audit logs, cost ledgers. | LLM prompt engineering, agent loop orchestration, vector embedding generation, direct image/video model calls. |
-| **AI Runtime (Python)** | Logical agent workflows, prompt construction, RAG/context assembly, LLM/embedding/media provider orchestration, workflow checkpoints, intermediate reasoning state, token/cost telemetry. | Authoritative user/org permissions, billing/subscription state, final campaign approval state, direct external publishing, arbitrary writes to Core business tables. |
+| **Core Backend (Java)** | Organizations, brands, users, RBAC, Brand Memory authoritative records, campaigns, creative approval states, task lifecycle, schedules, temporary watch definitions, audit logs, authoritative tenant/task cost ledger, usage limits, and execution budgets. | LLM prompt engineering, agent loop orchestration, vector embedding generation, direct image/video model calls, internal AI workflow checkpoints. |
+| **AI Runtime (Python)** | Logical agent workflows, prompt construction, RAG/context assembly, LLM/embedding/media provider orchestration, isolated AI workflow checkpoints, intermediate reasoning state, per-invocation provider telemetry, token/media usage, and execution cost estimates. | Authoritative user/org permissions, authoritative cost ledger or budget enforcement, final campaign approval state, direct external publishing, arbitrary reads/writes on Core business tables. |
 | **Agent / Workflow Orchestration (inside AI Runtime)** | Sequential/parallel step execution, bounded delegation across the 7 logical agents, tool-permission enforcement, step/budget/timeout guards. | Independent microservice per agent, unauthenticated tool execution, persistent business state outside Core task contracts. |
 | **External Data Connector Framework (Core Ingestion Workers)** | Platform-specific OAuth/API auth, rate-limit/quota enforcement, incremental polling, payload normalization, deduplication, provenance tagging, retention/deletion hooks. | Business strategy evaluation, AI relevance scoring, scraping private/prohibited endpoints bypassing official APIs. |
-| **AI Model & Media Provider Integrations (inside AI Runtime)** | Provider abstraction interfaces, capability discovery, model routing/fallback, generation provenance, cost & latency capture. | Business workflow state, bypassing brand guardrails, promising unsupported media formats. |
-| **Primary Database (PostgreSQL + pgvector)** | Transactional business state, normalized social/ad observations, provenance, outbox/job queues, Brand Memory, and justified semantic vectors. | Raw binary media files (images/videos), ephemeral high-churn rate-limit counters. |
+| **AI Model & Media Provider Integrations (inside AI Runtime)** | Provider abstraction interfaces, capability discovery, model routing/fallback, generation provenance, per-call token/unit usage capture, and execution cost estimation. | Business workflow state, authoritative cost ledger, bypassing brand guardrails, promising unsupported media formats. |
+| **Primary Database (PostgreSQL + pgvector)** | Core schema for transactional business state, normalized social/ad observations, provenance, outbox/job queues, Brand Memory, and justified semantic vectors; plus a separate, schema-isolated `ai_runtime` namespace for durable AI workflow checkpoints. | Raw binary media files (images/videos), ephemeral high-churn rate-limit counters. |
 | **Supporting Cache (Redis)** | Short-lived API/session caches, distributed rate-limit counters, ephemeral coordination locks. | Authoritative business records, durable job history, Brand Memory. |
 | **Background Job & Event Processing** | Reliable async dispatch (transactional outbox / durable job queue), scheduled recurring polls, time-boxed watch execution, retries, dead-letter handling. | Synchronous user-facing request blocking for long-running AI or media jobs. |
 | **File / Media Storage** | Durable storage of AI-generated images, videos, storyboards, and thumbnails; tenant-scoped signed URLs; lifecycle deletion. | Relational metadata, approval state, or unauthenticated public buckets. |
@@ -112,16 +112,23 @@ flowchart TB
 Preventing the AI Runtime from becoming an unrestricted second business backend requires a strict **Command-and-Report** contract:
 
 1. **Authoritative State Ownership:**
-   - **Core Backend owns:** `Organization`, `Brand`, `User`, `Role`, `PlatformConnection`, `BrandMemory` (guidelines, guardrails, approved/rejected decisions, validated learnings), `Campaign`, `CreativeAsset` (draft/approved/rejected status), `Task` (lifecycle: `PENDING`, `RUNNING`, `PARTIAL`, `COMPLETED`, `FAILED`, `CANCELLED`), `Schedule`, `TemporaryWatch`, and `AuditLog`.
-   - **AI Runtime owns:** Ephemeral workflow execution state, multi-step agent checkpoints, intermediate scratchpads/tool outputs, prompt templates, and per-invocation model/media provider telemetry.
-2. **Communication & Task Lifecycle:**
+   - **Core Backend owns:** `Organization`, `Brand`, `User`, `Role`, `PlatformConnection`, `BrandMemory` (guidelines, guardrails, approved/rejected decisions, validated learnings), `Campaign`, `CreativeAsset` (draft/approved/rejected status), `Task` (lifecycle: `PENDING`, `RUNNING`, `CANCELLING`, `PARTIAL`, `COMPLETED`, `FAILED`, `CANCELLED`), `Schedule`, `TemporaryWatch`, `CostLedger` (authoritative tenant/task cost accounting and budget enforcement), and `AuditLog`.
+   - **AI Runtime owns:** Workflow execution state, multi-step agent checkpoints, intermediate scratchpads/tool outputs, prompt templates, and per-invocation provider telemetry, token usage, media-generation units, and execution cost estimates.
+2. **AI Runtime Checkpoint Persistence (PostgreSQL-First, Schema-Isolated):**
+   - To keep AI Runtime application processes stateless and support crash recovery without introducing a separate database or granting Python access to Core business tables, durable AI workflow checkpoints are persisted in a **dedicated, isolated PostgreSQL schema/namespace (`ai_runtime`)**.
+   - The AI Runtime connects using a least-privilege database role restricted **exclusively** to the `ai_runtime` schema; it has **no privileges to read or write** Core-owned business schemas (no `SELECT`, `INSERT`, `UPDATE`, `DELETE`, or schema usage privileges on Core tables).
+   - Every checkpoint read and write must be scoped to the immutable `task_id`, `org_id`, and `brand_id` supplied through an authenticated, authorized Task Envelope.
+   - Tenant isolation must be actively enforced on checkpoint access—not merely represented by storing tenant IDs in checkpoint records—via mandatory tenant-scoped repository queries (`task_id`, `org_id`, and `brand_id` predicates), with PostgreSQL Row-Level Security (RLS) considered as an additional defense-in-depth measure (enforcement details finalized in `DATABASE_DESIGN.md`).
+   - A task cannot access, query, or resume another organization's or brand's workflow checkpoints under any circumstance.
+   - Core business entities and authoritative task lifecycle states remain exclusively in Core-owned schemas managed by the Core Backend.
+3. **Communication & Task Lifecycle:**
    - Only the **Core Backend** can create, authorize, schedule, or cancel a product task.
    - Core Backend dispatches an explicit, tenant-scoped **Task Envelope** (`task_id`, `org_id`, `brand_id`, `task_type`, `budget_limits`, `timeout`, `input_references`) to the AI Runtime.
    - For context (such as Brand Memory, recent observations, or campaign history), the AI Runtime either receives a scoped context snapshot in the Task Envelope or fetches it through **scoped, read-only internal APIs** on the Core Backend—never by querying PostgreSQL business tables directly.
-3. **Result Return & Persistence:**
-   - Upon completion (or checkpointed progress), the AI Runtime returns a structured **Task Result** containing outputs, evidence references, assumptions, confidence, limitations, media storage URIs, and token/provider cost records.
-   - The Core Backend validates tenant ownership and schema invariants, persists the business artifacts (e.g., draft strategies, creative packages, relevance scores), and transitions the task state.
-4. **Retries, Timeouts, Failures, and Partial Results:**
+4. **Result Return & Persistence:**
+   - Upon completion (or checkpointed progress), the AI Runtime returns a structured **Task Result** containing outputs, evidence references, assumptions, confidence, limitations, media storage URIs, and per-invocation usage/cost estimate telemetry.
+   - The Core Backend validates tenant ownership and schema invariants, persists the business artifacts (e.g., draft strategies, creative packages, relevance scores), records final charges in the authoritative `CostLedger`, and transitions the task state.
+5. **Retries, Timeouts, Failures, and Partial Results:**
    - The Core Backend enforces overall task timeouts and cancellation signals.
    - The AI Runtime handles transient model/provider retries within its bounded budget. If a multi-step workflow partially succeeds (e.g., text copy generated, video generation timed out), the AI Runtime returns a `PARTIAL` result with explicit failure metadata so the Core Backend can surface usable outputs alongside clear limitations rather than discarding all work.
 
@@ -190,7 +197,7 @@ Creative Production and intelligence workflows rely on a **Provider Abstraction 
 2. **Capability Discovery & Explicit Limitations:** A provider registry declares each model's supported modalities, aspect ratios, max durations, resolution limits, and content-policy constraints. If a user requests a format or media type unsupported by configured providers, VYUHRA surfaces the limitation explicitly and offers supported alternatives (e.g., storyboard + still frames instead of full video) rather than failing silently or faking capability.
 3. **Fallback Behavior:** Where multiple providers are configured for a modality (e.g., primary and secondary LLMs), the abstraction supports policy-driven fallback on transient outages, while recording which model actually produced the output.
 4. **Generation Provenance:** Every generated text draft, image, or video carries metadata: `provider`, `model_id`, `prompt_hash`, `brand_memory_version`, `generated_at`, and `task_id`.
-5. **Cost Tracking:** Token counts, image counts, and video-second/render units are captured per call and reported back to the Core Backend cost ledger against tenant/task budgets.
+5. **Cost Tracking:** Token counts, image counts, and video-second/render units are captured per call by the AI Runtime as execution cost estimates and reported back to the Core Backend, which maintains the authoritative tenant/task cost ledger and enforces usage budgets.
 6. **Media Storage Integration:** Generated binary assets are written directly by the AI Runtime to tenant-scoped paths in Object Storage; only immutable storage references and metadata are returned to the Core Backend.
 
 ---
@@ -200,7 +207,7 @@ Creative Production and intelligence workflows rely on a **Provider Abstraction 
 VYUHRA enforces a strict two-level hierarchy: **Organization → Brand**.
 
 - **Authoritative Ownership:**
-  - **Organization-scoped:** Users, billing/quotas, organization-wide roles, audit policies.
+  - **Organization-scoped:** Users, usage limits/quotas, execution budgets, organization-wide roles, audit policies.
   - **Brand-scoped:** Brand Memory (guidelines, personas, products, approved/rejected history, learnings), connected platform accounts, competitor watchlists, intelligence feeds, campaigns, creative assets, and analytics.
 - **Tenant Context Propagation:** Every authenticated user request resolves `org_id`, `brand_id`, and `user_roles` in the Core Backend. Every Task Envelope sent to the AI Runtime and every background job carries immutable `org_id` and `brand_id` claims.
 - **Preventing Cross-Tenant Leakage:**
@@ -268,6 +275,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant Sched as Core Scheduler & Ingestion Worker
+    participant Core as Core Backend
     participant Ext as External Platform APIs
     participant DB as PostgreSQL + pgvector
     participant AI as AI Runtime
@@ -283,10 +291,16 @@ sequenceDiagram
     AI-->>Sched: Return trend clusters & lifecycle classifications
     Sched->>DB: Persist TrendSignals
     Sched->>AI: Dispatch Brand Relevance Scoring (per subscribed brand)
-    AI->>DB: Fetch scoped BrandMemory (via Core internal read)
+    AI->>Core: Read scoped BrandMemory (internal read-only API)
+    Core->>DB: Query authorized BrandMemory
+    DB-->>Core: Return BrandMemory
+    Core-->>AI: Return scoped BrandMemory context
     AI-->>Sched: Return relevance scores + explanations + limitations
     Sched->>DB: Persist BrandOpportunities
-    Web->>DB: User views Intelligence Feed (via Core Backend)
+    Web->>Core: Request Intelligence Feed
+    Core->>DB: Query authorized BrandOpportunities
+    DB-->>Core: Return feed items
+    Core-->>Web: Return Intelligence Feed
 ```
 
 ### Flow 3: Conversational Request → Task Creation → Agent Orchestration → Delivery
@@ -438,7 +452,7 @@ sequenceDiagram
   - **Core Backend:** Single Java modular monolith service + co-located or separately scaled Java ingestion/outbox worker instances.
   - **AI Runtime:** Separately deployable Python API/worker service handling interactive and background AI workflows.
   - **Data Tier:** Managed PostgreSQL (with `pgvector`), Redis, and Object Storage.
-- **Stateful vs. Stateless:** Web App, Core Backend, and AI Runtime application processes are **stateless**; all durable state resides in PostgreSQL and Object Storage, with ephemeral coordination in Redis.
+- **Stateful vs. Stateless:** Web App, Core Backend, and AI Runtime application processes are **stateless**; all durable state resides in PostgreSQL (Core business schemas + isolated `ai_runtime` checkpoint schema) and Object Storage, with ephemeral coordination in Redis.
 - **Independent Scaling:**
   - **AI Runtime Workers** scale independently based on AI/media queue depth without scaling the Core Backend.
   - **Ingestion Workers** scale based on active brand/competitor/watch count and platform polling windows.
@@ -469,6 +483,6 @@ sequenceDiagram
 
 ### Open Questions for Subsequent Phase 0 Documents
 1. **Exact Async Transport:** Will the initial job queue use pure PostgreSQL `SKIP LOCKED` polling or a lightweight queue alongside PostgreSQL outbox? *(To be finalized in `TECH_STACK.md` / `EVENT_CATALOG.md`)*
-2. **Internal RPC Protocol:** Synchronous REST vs. gRPC vs. async-only for Core Backend ↔ AI Runtime dispatch? *(To be finalized in `API_SPEC.md`)*
+2. **Internal RPC Protocol:** Synchronous REST vs. gRPC vs. async-only for Core Backend ↔ AI Runtime dispatch? *(To be finalized in `API_CONTRACTS.md`)*
 3. **Row-Level Security Enforcement:** Whether to enforce multi-tenancy purely in Core repository queries or also via PostgreSQL Row-Level Security (RLS) policies. *(To be finalized in `DATABASE_DESIGN.md`)*
 4. **Initial Supported Platforms & Media Providers:** Exact launch set of social/ad APIs and image/video providers based on API access approvals and cost budgets. *(To be finalized in `TECH_STACK.md`)*
