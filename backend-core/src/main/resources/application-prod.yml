@@ -1,0 +1,14 @@
+spring:
+  datasource:
+    url: ${CORE_DB_URL}
+    username: ${CORE_DB_USER}
+    password: ${CORE_DB_PASSWORD}
+  flyway:
+    user: ${FLYWAY_DB_USER}
+    password: ${FLYWAY_DB_PASSWORD}
+
+vyuhra:
+  security:
+    jwt:
+      jwk-set-uri: ${OIDC_JWK_SET_URI}
+      issuer-uri: ${OIDC_ISSUER_URI}

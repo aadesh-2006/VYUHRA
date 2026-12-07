@@ -1,0 +1,58 @@
+spring:
+  application:
+    name: vyuhra-core
+  profiles:
+    default: local
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+  datasource:
+    url: ${CORE_DB_URL:jdbc:postgresql://localhost:5433/vyuhra}
+    username: ${CORE_DB_USER:core_app}
+    password: ${CORE_DB_PASSWORD:core_app_local_dev}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    user: ${FLYWAY_DB_USER:migrator_role}
+    password: ${FLYWAY_DB_PASSWORD:migrator_local_dev}
+    default-schema: core_execution
+    schemas:
+      - core_execution
+      - core_identity
+      - core_brand
+      - core_integrations
+      - core_intelligence
+      - core_campaigns
+    create-schemas: false
+
+vyuhra:
+  security:
+    jwt:
+      # Vendor-neutral OIDC JWK Set URI; NimbusJwtDecoder builds lazily so local startup does not require a reachable IdP.
+      jwk-set-uri: ${OIDC_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+      issuer-uri: ${OIDC_ISSUER_URI:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when_authorized
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db
+  health:
+    db:
+      enabled: true
+
+logging:
+  pattern:
+    level: "%5p [corr=%X{correlation_id:-none}]"
