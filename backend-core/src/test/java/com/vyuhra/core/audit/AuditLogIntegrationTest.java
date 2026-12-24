@@ -160,6 +160,13 @@ class AuditLogIntegrationTest {
             assertThatThrownBy(() -> aiStmt.executeQuery("SELECT * FROM core_execution.audit_logs"))
                     .isInstanceOf(SQLException.class)
                     .hasMessageContaining("permission denied");
+
+            assertThatThrownBy(() -> aiStmt.executeUpdate(
+                    "INSERT INTO core_execution.audit_logs " +
+                    "(id, org_id, brand_id, actor_membership_id, actor_user_id, actor_subject_snapshot, action, target_type, correlation_id) " +
+                    "VALUES ('" + UUID.randomUUID() + "', '" + orgId + "', NULL, NULL, NULL, 'SYSTEM', 'AI_PROBE', 'ORGANIZATION', '" + UUID.randomUUID() + "')"
+            )).isInstanceOf(SQLException.class)
+                    .hasMessageContaining("permission denied");
         }
     }
 
@@ -185,7 +192,17 @@ class AuditLogIntegrationTest {
                             "ORG_UPDATED", "ORGANIZATION", orgA, UUID.randomUUID(), Map.of("k", "v")
                     )
             );
-            assertThat(auditLogRepository.findByOrgIdOrderByCreatedAtDescIdDesc(orgA)).hasSize(1);
+            // Valid human membership action with max-length (768 chars) issuer|subject snapshot succeeds
+            String longSnapshot = "https://" + "a".repeat(504) + "|" + "b".repeat(255);
+            transactionTemplate.executeWithoutResult(status ->
+                    auditLogService.recordHumanAction(
+                            orgA, null, membershipA, userId, longSnapshot,
+                            "ORG_UPDATED", "ORGANIZATION", orgA, UUID.randomUUID(), Map.of("k", "v")
+                    )
+            );
+            assertThat(auditLogRepository.findByOrgIdOrderByCreatedAtDescIdDesc(orgA))
+                    .hasSize(2)
+                    .anySatisfy(entry -> assertThat(entry.getActorSubjectSnapshot()).isEqualTo(longSnapshot));
 
             // Invalid org_id fails
             assertThatThrownBy(() ->

@@ -35,7 +35,7 @@ public class AuditLogEntity {
     @Column(name = "actor_user_id", updatable = false)
     private UUID actorUserId;
 
-    @Column(name = "actor_subject_snapshot", nullable = false, updatable = false, length = 255)
+    @Column(name = "actor_subject_snapshot", nullable = false, updatable = false, length = 1024)
     private String actorSubjectSnapshot;
 
     @Column(name = "action", nullable = false, updatable = false, length = 128)
