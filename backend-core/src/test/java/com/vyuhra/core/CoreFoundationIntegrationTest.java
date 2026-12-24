@@ -94,13 +94,14 @@ class CoreFoundationIntegrationTest {
                 POSTGRES.getJdbcUrl(), "core_app", "core_app_local_dev")) {
 
             try (PreparedStatement insert = conn.prepareStatement(
-                    "INSERT INTO core_identity.users (id, external_subject_id, email, display_name, status) " +
-                    "VALUES (?, ?, ?, ?, 'ACTIVE')"
+                    "INSERT INTO core_identity.users (id, external_issuer, external_subject_id, email, display_name, status) " +
+                    "VALUES (?, ?, ?, ?, ?, 'ACTIVE')"
             )) {
                 insert.setObject(1, userId);
-                insert.setString(2, "oidc|" + userId);
-                insert.setString(3, "marketer@example.com");
-                insert.setString(4, "Marketer");
+                insert.setString(2, "https://idp.example.com");
+                insert.setString(3, "oidc|" + userId);
+                insert.setString(4, "marketer@example.com");
+                insert.setString(5, "Marketer");
                 assertThat(insert.executeUpdate()).isEqualTo(1);
             }
 
