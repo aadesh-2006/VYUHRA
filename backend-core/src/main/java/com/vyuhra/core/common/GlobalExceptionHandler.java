@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -43,6 +44,24 @@ public class GlobalExceptionHandler {
     ) {
         return build(HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST",
                 "Malformed JSON request payload.", false, List.of(), request);
+    }
+
+    @ExceptionHandler(DomainException.class)
+    public ResponseEntity<ApiErrorResponse> handleDomain(
+            DomainException ex,
+            HttpServletRequest request
+    ) {
+        return build(ex.getHttpStatus(), ex.getErrorCode(),
+                ex.getMessage(), false, List.of(), request);
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ApiErrorResponse> handleAuthentication(
+            AuthenticationException ex,
+            HttpServletRequest request
+    ) {
+        return build(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
+                "Authentication is required to access this resource.", false, List.of(), request);
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
