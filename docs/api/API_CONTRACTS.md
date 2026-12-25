@@ -145,8 +145,14 @@ All non-2xx responses from Core Backend and AI Runtime use `Content-Type: applic
 All brand-scoped endpoints live under `/api/v1/orgs/{org_id}/brands/{brand_id}/...` (or `/api/v1/orgs/{org_id}/...` for org-wide resources). Core verifies membership and brand access on every call.
 
 ### A. Organizations and Memberships
-- `POST /api/v1/orgs` — Create organization (initial onboarding; creator receives initial `ORG_ADMIN` membership).
+- `POST /api/v1/orgs` — Create organization (initial onboarding; creator receives initial `ACTIVE` `ORG_ADMIN` membership).
+  - Request fields: `name` (required, trimmed, non-blank, max 255 chars), `slug` (optional; if omitted, derived in lowercase kebab-case from `name`; if supplied, trimmed, lowercased, max 128 chars, validated against `^[a-z0-9]+(?:-[a-z0-9]+)*$`).
+  - Returns `201 Created` with `{ id, name, slug, status, created_at }` (`status` initialized to `ACTIVE`).
+  - Errors: `400` (`INVALID_REQUEST` / `MALFORMED_REQUEST`), `401` (`UNAUTHORIZED`), `403` (`USER_NOT_PROVISIONED` / `USER_DISABLED`), `409` (`ORG_SLUG_CONFLICT` when the normalized slug already exists), `422` (`VALIDATION_ERROR` for invalid `name`, invalid supplied `slug`, or empty derived `slug`).
 - `GET /api/v1/orgs/{org_id}` — Fetch organization metadata and status (`ACTIVE`, `SUSPENDED`, `OFFBOARDING`).
+  - Requires a valid authenticated JWT, an `ACTIVE` provisioned user, and an `ACTIVE` membership in `{org_id}`.
+  - Returns `200 OK` with `{ id, name, slug, status, created_at }`, including when `status` is `SUSPENDED` or `OFFBOARDING`.
+  - Returns `404 NOT_FOUND` for nonexistent organizations as well as callers with no membership or `INVITED`/`REVOKED` memberships (preventing cross-tenant existence leakage); returns `400 INVALID_REQUEST` for malformed `{org_id}` UUIDs.
 - `GET /api/v1/orgs/{org_id}/memberships` — List memberships (`system_role_id` / `org_role_id`, `status`).
 - `POST /api/v1/orgs/{org_id}/invitations` — Invite user with `system_role_id` XOR `org_role_id` (validated against `organization_roles` for `org_id`).
 - `PATCH /api/v1/orgs/{org_id}/memberships/{membership_id}` — Partial update of role or status (`REVOKED` preserves audit history).

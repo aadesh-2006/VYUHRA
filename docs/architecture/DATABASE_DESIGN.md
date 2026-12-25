@@ -130,7 +130,7 @@ erDiagram
 
 Authentication is delegated to an external/managed OIDC Identity Provider (finalized via the security decision process); PostgreSQL stores authoritative identity mapping, organization membership, and authorization state:
 
-- **`users` (`core_identity`):** `id` (UUID PK), `external_subject_id` (unique OIDC `sub`), `email`, `display_name`, `status` (`ACTIVE`, `DISABLED`), `created_at`, `updated_at`.
+- **`users` (`core_identity`):** `id` (UUID PK), `external_issuer` (VARCHAR 512, `NOT NULL`), `external_subject_id` (VARCHAR 255, `NOT NULL`), unique `(external_issuer, external_subject_id)`, `email`, `display_name`, `status` (`ACTIVE`, `DISABLED`), `created_at`, `updated_at`.
 - **`organizations` (`core_identity`):** `id` (UUID PK), `name`, `slug` (unique), `status` (`ACTIVE`, `SUSPENDED`, `OFFBOARDING`), `created_at`, `updated_at`.
 - **`system_roles`, `organization_roles`, and `permissions` (`core_identity`):**
   To eliminate the `MATCH SIMPLE` bypass where a nullable `role_org_id` could allow a single-column `role_id` FK to reference another organization's custom role, system roles and organization-defined roles are separated into distinct tables:

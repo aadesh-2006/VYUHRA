@@ -46,4 +46,8 @@ public class DomainException extends RuntimeException {
     public static DomainException conflict(String code, String message) {
         return new DomainException(HttpStatus.CONFLICT, code, message);
     }
+
+    public static DomainException validationError(String message) {
+        return new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", message);
+    }
 }

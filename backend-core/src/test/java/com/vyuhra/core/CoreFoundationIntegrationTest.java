@@ -182,7 +182,7 @@ class CoreFoundationIntegrationTest {
 
     @Test
     void authenticatedJwtPassesSecurityBoundaryWithoutExternalIdp() throws Exception {
-        mockMvc.perform(get("/api/v1/orgs").with(jwt()))
+        mockMvc.perform(get("/api/v1/nonexistent-security-probe").with(jwt()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
                 .andExpect(jsonPath("$.error.http_status").value(404));
