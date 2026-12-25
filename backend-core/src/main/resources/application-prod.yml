@@ -12,3 +12,5 @@ vyuhra:
     jwt:
       jwk-set-uri: ${OIDC_JWK_SET_URI}
       issuer-uri: ${OIDC_ISSUER_URI}
+    invitation:
+      email-hash-secret: ${INVITATION_EMAIL_HASH_SECRET}

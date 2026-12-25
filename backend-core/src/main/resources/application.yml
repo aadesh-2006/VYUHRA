@@ -33,6 +33,8 @@ vyuhra:
       # Vendor-neutral OIDC JWK Set URI; NimbusJwtDecoder builds lazily so local startup does not require a reachable IdP.
       jwk-set-uri: ${OIDC_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
       issuer-uri: ${OIDC_ISSUER_URI:}
+    invitation:
+      email-hash-secret: ${INVITATION_EMAIL_HASH_SECRET:vyuhra-local-dev-invitation-hmac-secret-change-in-prod}
 
 management:
   endpoints:

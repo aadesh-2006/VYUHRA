@@ -65,6 +65,50 @@ public class OrganizationMembershipEntity {
         return entity;
     }
 
+    public static OrganizationMembershipEntity createInvitedSystemOrOrgMembership(
+            UUID orgId,
+            UUID userId,
+            UUID systemRoleId,
+            UUID orgRoleId
+    ) {
+        Instant now = Instant.now();
+        OrganizationMembershipEntity entity = new OrganizationMembershipEntity();
+        entity.id = UUID.randomUUID();
+        entity.orgId = orgId;
+        entity.userId = userId;
+        entity.systemRoleId = systemRoleId;
+        entity.orgRoleId = orgRoleId;
+        entity.status = MembershipStatus.INVITED;
+        entity.createdAt = now;
+        entity.updatedAt = now;
+        return entity;
+    }
+
+    public void reInvite(UUID systemRoleId, UUID orgRoleId) {
+        this.systemRoleId = systemRoleId;
+        this.orgRoleId = orgRoleId;
+        this.status = MembershipStatus.INVITED;
+        this.updatedAt = Instant.now();
+    }
+
+    public void acceptInvitation(UUID systemRoleId, UUID orgRoleId) {
+        this.systemRoleId = systemRoleId;
+        this.orgRoleId = orgRoleId;
+        this.status = MembershipStatus.ACTIVE;
+        this.updatedAt = Instant.now();
+    }
+
+    public void updateRole(UUID systemRoleId, UUID orgRoleId) {
+        this.systemRoleId = systemRoleId;
+        this.orgRoleId = orgRoleId;
+        this.updatedAt = Instant.now();
+    }
+
+    public void revoke() {
+        this.status = MembershipStatus.REVOKED;
+        this.updatedAt = Instant.now();
+    }
+
     public UUID getId() {
         return id;
     }

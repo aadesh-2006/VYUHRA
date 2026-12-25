@@ -154,8 +154,19 @@ All brand-scoped endpoints live under `/api/v1/orgs/{org_id}/brands/{brand_id}/.
   - Returns `200 OK` with `{ id, name, slug, status, created_at }`, including when `status` is `SUSPENDED` or `OFFBOARDING`.
   - Returns `404 NOT_FOUND` for nonexistent organizations as well as callers with no membership or `INVITED`/`REVOKED` memberships (preventing cross-tenant existence leakage); returns `400 INVALID_REQUEST` for malformed `{org_id}` UUIDs.
 - `GET /api/v1/orgs/{org_id}/memberships` — List memberships (`system_role_id` / `org_role_id`, `status`).
-- `POST /api/v1/orgs/{org_id}/invitations` — Invite user with `system_role_id` XOR `org_role_id` (validated against `organization_roles` for `org_id`).
-- `PATCH /api/v1/orgs/{org_id}/memberships/{membership_id}` — Partial update of role or status (`REVOKED` preserves audit history).
+  - Only `ACTIVE` `ORG_ADMIN` members can list memberships (`404 NOT_FOUND` for non-members; `403 FORBIDDEN` for non-admin active members).
+  - Bounded offset pagination: `?page=1&size=50` (default `page=1`, `size=50`, max `size=100`), deterministic ordering `(created_at ASC, id ASC)`.
+  - Returns `{ items: [{ id, org_id, user_id, email, display_name, status, system_role_id, system_role_name, org_role_id, org_role_name, created_at, updated_at }], page, size, total_elements, total_pages }`. Never exposes `email_hash`, `external_issuer`, or `external_subject_id`.
+- `POST /api/v1/orgs/{org_id}/invitations` — Invite an existing provisioned `ACTIVE` user with `system_role_id` XOR `org_role_id` (validated against `organization_roles` for `org_id`).
+  - Only `ACTIVE` `ORG_ADMIN` members can invite. Rejects unprovisioned (`422 INVITEE_NOT_PROVISIONED`), disabled (`422 INVITEE_DISABLED`), or ambiguous multi-account (`409 INVITEE_EMAIL_AMBIGUOUS`) invitees, existing `ACTIVE` memberships (`409 MEMBERSHIP_ALREADY_ACTIVE`), and duplicate unexpired `PENDING` invitations (`409 INVITATION_ALREADY_PENDING`).
+  - Creates a `PENDING` invitation (7-day expiry) and an `INVITED` membership (reusing any existing `REVOKED` or expired `INVITED` membership row). Records `INVITATION_CREATED` audit event without raw email or `email_hash`.
+  - **Note:** Email/notification delivery is not yet implemented; invitations are created in persisted state only.
+- `GET /api/v1/me/invitations` — List the authenticated `ACTIVE` caller's unexpired `PENDING` invitations across organizations, matched via keyed HMAC-SHA-256 of the caller's provisioned database email (never trusting a request user ID or unverified JWT email claim). Never exposes `email_hash`.
+- `POST /api/v1/orgs/{org_id}/invitations/{invitation_id}/accept` — Accept a `PENDING`, unexpired invitation for the authenticated `ACTIVE` user whose provisioned database email matches `email_hash`.
+  - Acquires an organization-level pessimistic write lock (`FOR UPDATE`), transitions membership `INVITED` → `ACTIVE` and invitation `PENDING` → `ACCEPTED`, and records `INVITATION_ACCEPTED` audit event. Returns `404 NOT_FOUND` if missing or addressed to another user; `409` (`INVITATION_NOT_PENDING`, `INVITATION_EXPIRED`, `MEMBERSHIP_STATE_CONFLICT`) on invalid state transitions.
+- `PATCH /api/v1/orgs/{org_id}/memberships/{membership_id}` — Partial update of role (`system_role_id` XOR `org_role_id`) or revocation (`status: "REVOKED"`).
+  - Only `ACTIVE` `ORG_ADMIN` members can mutate memberships; acquires organization-level `FOR UPDATE` lock and prevents revoking or demoting the last `ACTIVE` `ORG_ADMIN` (`409 LAST_ORG_ADMIN_PROTECTED`).
+  - Rejects arbitrary status transitions (`422 VALIDATION_ERROR`) and modifications to already-`REVOKED` memberships (`409 MEMBERSHIP_REVOKED`, must be re-invited). Revoking an `INVITED` membership also transitions its `PENDING` invitation to `REVOKED`. Records `MEMBERSHIP_ROLE_UPDATED` or `MEMBERSHIP_REVOKED` audit event.
 
 ### B. Brands and Brand Configuration
 - `POST /api/v1/orgs/{org_id}/brands` — Create brand (`DRAFT` → `ACTIVE`) within an existing authorized organization.
