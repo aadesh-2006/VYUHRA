@@ -18,9 +18,10 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
- * Ensures every HTTP request and response carries a valid UUID correlation_id (X-Correlation-Id)
+ * Ensures every HTTP request and response carries a valid canonical UUID correlation_id (X-Correlation-Id)
  * and populates MDC before security filters execute.
  */
 @Component
@@ -31,6 +32,8 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
     public static final String MDC_KEY = "correlation_id";
     public static final String ATTR_NAME = CorrelationIdFilter.class.getName() + ".CORRELATION_ID";
 
+    private static final Pattern CANONICAL_UUID_PATTERN =
+            Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     @Override
@@ -45,7 +48,7 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
             correlationId = UUID.randomUUID().toString();
         } else {
             try {
-                correlationId = UUID.fromString(header.trim()).toString();
+                correlationId = parseCanonicalUuid(header);
             } catch (IllegalArgumentException ex) {
                 String generatedId = UUID.randomUUID().toString();
                 response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
@@ -82,11 +85,19 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
         String header = request.getHeader(HEADER_NAME);
         if (StringUtils.hasText(header)) {
             try {
-                return UUID.fromString(header.trim()).toString();
+                return parseCanonicalUuid(header);
             } catch (IllegalArgumentException ignored) {
                 return UUID.randomUUID().toString();
             }
         }
         return UUID.randomUUID().toString();
+    }
+
+    private static String parseCanonicalUuid(String raw) {
+        String trimmed = raw.trim();
+        if (!CANONICAL_UUID_PATTERN.matcher(trimmed).matches()) {
+            throw new IllegalArgumentException("Non-canonical UUID format");
+        }
+        return UUID.fromString(trimmed).toString();
     }
 }

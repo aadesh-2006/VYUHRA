@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.MDC;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -111,5 +113,61 @@ class CorrelationIdFilterTest {
         assertThat(error.get("correlation_id").asText()).isEqualTo(responseHeader);
         assertThat(error.get("retryable").asBoolean()).isFalse();
         assertThat(error.get("details").get(0).get("field").asText()).isEqualTo(CorrelationIdFilter.HEADER_NAME);
+    }
+
+    @Test
+    void normalizesUppercaseCanonicalUuidToLowercase() throws Exception {
+        String uppercaseUuid = "11111111-2222-4333-8444-5555555555AA";
+        String expectedLowercase = uppercaseUuid.toLowerCase();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader(CorrelationIdFilter.HEADER_NAME, uppercaseUuid);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<String> mdcInsideChain = new AtomicReference<>();
+
+        FilterChain chain = (req, res) -> mdcInsideChain.set(MDC.get(CorrelationIdFilter.MDC_KEY));
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getHeader(CorrelationIdFilter.HEADER_NAME)).isEqualTo(expectedLowercase);
+        assertThat(request.getAttribute(CorrelationIdFilter.ATTR_NAME)).isEqualTo(expectedLowercase);
+        assertThat(mdcInsideChain.get()).isEqualTo(expectedLowercase);
+        assertThat(MDC.get(CorrelationIdFilter.MDC_KEY)).isNull();
+
+        MockHttpServletRequest resolveRequest = new MockHttpServletRequest();
+        resolveRequest.addHeader(CorrelationIdFilter.HEADER_NAME, uppercaseUuid);
+        assertThat(CorrelationIdFilter.resolveFromRequest(resolveRequest)).isEqualTo(expectedLowercase);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "1-1-1-1-1",
+            "1234567-1234-1234-1234-123456789012",
+            "12345678-123-1234-1234-123456789012",
+            "12345678-1234-1234-1234-1234567890123",
+            "11111111222243338444555555555555"
+    })
+    void rejectsNonCanonicalUuidFormats(String invalidUuid) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader(CorrelationIdFilter.HEADER_NAME, invalidUuid);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<Boolean> chainInvoked = new AtomicReference<>(false);
+
+        FilterChain chain = (req, res) -> chainInvoked.set(true);
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(chainInvoked.get()).isFalse();
+        assertThat(response.getStatus()).isEqualTo(400);
+        assertThat(request.getAttribute(CorrelationIdFilter.ATTR_NAME)).isNull();
+        assertThat(MDC.get(CorrelationIdFilter.MDC_KEY)).isNull();
+
+        String responseHeader = response.getHeader(CorrelationIdFilter.HEADER_NAME);
+        assertThat(responseHeader).isNotBlank().isNotEqualTo(invalidUuid);
+        assertThat(responseHeader).matches("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+
+        String resolved = CorrelationIdFilter.resolveFromRequest(request);
+        assertThat(resolved).isNotEqualTo(invalidUuid);
+        assertThat(resolved).matches("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
     }
 }
